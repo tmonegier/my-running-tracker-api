@@ -9,6 +9,7 @@ Everything except `/api/hello` needs the header `Authorization: Bearer <key>`, w
 | Request | What it does |
 | --- | --- |
 | `GET /api/hello` | Answers `{"message":"Hello, world!"}` |
+| `GET /api/key` | Checks the key: 204 if it is right, 401 if not |
 | `POST /api/runs` | Starts a run: `{"id":"<uuid, optional>","startedAt":"2026-12-31T07:00:00Z"}` |
 | `POST /api/runs/{id}/points` | Adds a batch of 1 to 5000 points to an ongoing run |
 | `GET /api/runs/{id}/points?fromSeq=0&limit=1000` | Reads points, also while the run is ongoing |
