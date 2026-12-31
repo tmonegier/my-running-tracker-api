@@ -1,0 +1,5 @@
+# Applied in this order when the app starts. Never edit a file that has already run: add a new one.
+databaseChangeLog:
+  - include:
+      file: changes/001-create-runs.sql
+      relativeToChangelogFile: true
