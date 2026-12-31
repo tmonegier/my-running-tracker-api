@@ -149,6 +149,13 @@ class RunControllerTests {
 		assertThat(call(HttpMethod.DELETE, "/" + id, null, null)).hasStatus(401);
 	}
 
+	@Test
+	void checksTheApiKey() {
+		assertThat(mvc.get().uri("/api/key").header("Authorization", "Bearer test-key")).hasStatus(204);
+		assertThat(mvc.get().uri("/api/key").header("Authorization", "Bearer wrong")).hasStatus(401);
+		assertThat(mvc.get().uri("/api/key")).hasStatus(401);
+	}
+
 	private MvcTestResult create(String id, String startedAt) {
 		return post("", "{%s\"startedAt\":\"%s\"}".formatted(id == null ? "" : "\"id\":\"" + id + "\",", startedAt));
 	}
