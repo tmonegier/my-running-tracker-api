@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.UUID;
 
+import com.tmonegier.runningtracker.TestAuth;
 import com.tmonegier.runningtracker.TestDatabase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,9 +18,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
-@SpringBootTest(properties = "app.api-key=test-key")
+@SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestDatabase.class)
+@Import({ TestDatabase.class, TestAuth.class })
 class RunControllerTests {
 
 	private static final String FINISH = """
@@ -31,6 +32,13 @@ class RunControllerTests {
 
 	@Autowired
 	private JdbcClient db;
+
+	@Autowired
+	private TestAuth auth;
+
+	private final UUID me = UUID.randomUUID();
+
+	private final UUID other = UUID.randomUUID();
 
 	private final String id = UUID.randomUUID().toString();
 
@@ -122,8 +130,8 @@ class RunControllerTests {
 	void deletesARunWithItsPoints() {
 		create(id, "2026-12-31T07:00:00Z");
 		send(0, point(1000, 0));
-		assertThat(call(HttpMethod.DELETE, "/" + id, null, "test-key")).hasStatus(204);
-		assertThat(call(HttpMethod.DELETE, "/" + id, null, "test-key")).hasStatus(404);
+		assertThat(call(HttpMethod.DELETE, "/" + id, null, auth.token(me))).hasStatus(204);
+		assertThat(call(HttpMethod.DELETE, "/" + id, null, auth.token(me))).hasStatus(404);
 		assertThat(get("/" + id)).hasStatus(404);
 		assertThat(db.sql("SELECT count(*) FROM track_point").query(Long.class).single()).isZero();
 	}
@@ -142,18 +150,59 @@ class RunControllerTests {
 	}
 
 	@Test
-	void needsTheApiKey() {
+	void needsAValidToken() {
 		assertThat(call(HttpMethod.GET, "", null, null)).hasStatus(401);
 		assertThat(call(HttpMethod.GET, "", null, "wrong")).hasStatus(401);
 		assertThat(call(HttpMethod.POST, "/" + id + "/points", "{}", null)).hasStatus(401);
-		assertThat(call(HttpMethod.DELETE, "/" + id, null, null)).hasStatus(401);
+		assertThat(call(HttpMethod.GET, "", null, auth.token(me.toString(), -60, auth.origin(), auth.key())))
+			.hasStatus(401);
+		assertThat(call(HttpMethod.GET, "", null, auth.token(me.toString(), 900, "https://elsewhere", auth.key())))
+			.hasStatus(401);
+		assertThat(call(HttpMethod.GET, "", null, auth.token("not-an-id", 900, auth.origin(), auth.key())))
+			.hasStatus(401);
+		// The right name for the key, but not the key.
+		assertThat(call(HttpMethod.GET, "", null,
+				auth.token(me.toString(), 900, auth.origin(), TestAuth.newKey())))
+			.hasStatus(401);
+		assertThat(get("")).hasStatus(200);
 	}
 
 	@Test
-	void checksTheApiKey() {
-		assertThat(mvc.get().uri("/api/key").header("Authorization", "Bearer test-key")).hasStatus(204);
-		assertThat(mvc.get().uri("/api/key").header("Authorization", "Bearer wrong")).hasStatus(401);
-		assertThat(mvc.get().uri("/api/key")).hasStatus(401);
+	void hidesTheRunsOfOthers() {
+		create(id, "2026-12-31T07:00:00Z");
+		send(0, point(1000, 0));
+		String token = auth.token(other);
+		assertThat(call(HttpMethod.GET, "", null, token)).bodyJson().extractingPath("$.total").isEqualTo(0);
+		assertThat(call(HttpMethod.GET, "/" + id, null, token)).hasStatus(404);
+		assertThat(call(HttpMethod.GET, "/" + id + "/points", null, token)).hasStatus(404);
+		assertThat(call(HttpMethod.POST, "/" + id + "/points", "{\"fromSeq\":1,\"points\":[%s]}".formatted(point(2, 2)),
+				token))
+			.hasStatus(404);
+		assertThat(call(HttpMethod.POST, "/" + id + "/finish", FINISH.formatted(1), token)).hasStatus(404);
+		assertThat(call(HttpMethod.DELETE, "/" + id, null, token)).hasStatus(404);
+		assertThat(call(HttpMethod.POST, "", "{\"id\":\"%s\",\"startedAt\":\"2026-12-31T07:00:00Z\"}".formatted(id),
+				token))
+			.hasStatus(403);
+		assertThat(get("/" + id)).bodyJson().extractingPath("$.pointCount").isEqualTo(1);
+	}
+
+	@Test
+	void givesARunWithoutAnOwnerToWhoSendsItAgain() {
+		db.sql("INSERT INTO run (id, status, started_at) VALUES (?, 'FINISHED', now())").param(UUID.fromString(id)).update();
+		assertThat(get("")).bodyJson().extractingPath("$.total").isEqualTo(0);
+		assertThat(get("/" + id)).hasStatus(404);
+		assertThat(create(id, "2026-12-31T07:00:00Z")).hasStatus(200)
+			.bodyJson()
+			.extractingPath("$.status")
+			.isEqualTo("FINISHED");
+		assertThat(get("")).bodyJson().extractingPath("$.total").isEqualTo(1);
+	}
+
+	@Test
+	void deletesARunWithoutAnOwner() {
+		db.sql("INSERT INTO run (id, started_at) VALUES (?, now())").param(UUID.fromString(id)).update();
+		assertThat(call(HttpMethod.DELETE, "/" + id, null, auth.token(me))).hasStatus(204);
+		assertThat(db.sql("SELECT count(*) FROM run").query(Long.class).single()).isZero();
 	}
 
 	private MvcTestResult create(String id, String startedAt) {
@@ -170,17 +219,17 @@ class RunControllerTests {
 	}
 
 	private MvcTestResult get(String path) {
-		return call(HttpMethod.GET, path, null, "test-key");
+		return call(HttpMethod.GET, path, null, auth.token(me));
 	}
 
 	private MvcTestResult post(String path, String body) {
-		return call(HttpMethod.POST, path, body, "test-key");
+		return call(HttpMethod.POST, path, body, auth.token(me));
 	}
 
-	private MvcTestResult call(HttpMethod method, String path, String body, String key) {
+	private MvcTestResult call(HttpMethod method, String path, String body, String token) {
 		var request = mvc.method(method).uri("/api/runs" + path);
-		if (key != null) {
-			request.header("Authorization", "Bearer " + key);
+		if (token != null) {
+			request.header("Authorization", "Bearer " + token);
 		}
 		if (body != null) {
 			request.contentType(MediaType.APPLICATION_JSON).content(body);

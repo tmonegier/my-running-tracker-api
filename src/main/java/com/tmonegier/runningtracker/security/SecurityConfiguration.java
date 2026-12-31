@@ -1,25 +1,33 @@
 package com.tmonegier.runningtracker.security;
 
-import org.springframework.beans.factory.annotation.Value;
+import jakarta.servlet.DispatcherType;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
 
+/** An OAuth 2 resource server: every request brings the token of a user signed in with Neon Auth. */
 @Configuration(proxyBeanMethods = false)
-class SecurityConfiguration implements WebMvcConfigurer {
+class SecurityConfiguration {
 
-	private final String apiKey;
-
-	SecurityConfiguration(@Value("${app.api-key}") String apiKey) {
-		this.apiKey = apiKey;
-	}
-
-	/** Everything needs the key unless it is listed here as public. */
-	@Override
-	public void addInterceptors(InterceptorRegistry registry) {
-		registry.addInterceptor(new ApiKeyInterceptor(apiKey))
-			.addPathPatterns("/api/**")
-			.excludePathPatterns("/api/hello");
+	/** Everything needs a signed-in user unless it is listed here as public. */
+	@Bean
+	SecurityFilterChain security(HttpSecurity http) throws Exception {
+		return http
+			.authorizeHttpRequests(requests -> requests.dispatcherTypeMatchers(DispatcherType.ERROR)
+				.permitAll()
+				.requestMatchers("/api/hello")
+				.permitAll()
+				.anyRequest()
+				.authenticated())
+			.oauth2ResourceServer(server -> server.jwt(Customizer.withDefaults()))
+			// The token is not a cookie, so another site cannot make a browser send it.
+			.csrf(AbstractHttpConfigurer::disable)
+			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+			.build();
 	}
 
 }
