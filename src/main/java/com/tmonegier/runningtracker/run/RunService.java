@@ -24,8 +24,8 @@ class RunService {
 	 * A batch that would leave a hole is refused, so a lost batch cannot go unnoticed.
 	 */
 	@Transactional
-	Run addPoints(UUID id, int fromSeq, List<TrackPoint> points) {
-		Run run = lock(id);
+	Run addPoints(UUID id, UUID userId, int fromSeq, List<TrackPoint> points) {
+		Run run = lock(id, userId);
 		if (run.status() == Run.Status.FINISHED) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "This run is finished.");
 		}
@@ -39,13 +39,13 @@ class RunService {
 			TrackPoint last = points.getLast();
 			runs.updateProgress(id, end, last.t(), last.d());
 		}
-		return get(id);
+		return get(id, userId);
 	}
 
 	/** Finishing again replaces the summary, so a client can safely retry. */
 	@Transactional
-	Run finish(UUID id, RunController.FinishRequest request) {
-		Run run = lock(id);
+	Run finish(UUID id, UUID userId, RunController.FinishRequest request) {
+		Run run = lock(id, userId);
 		if (request.pointCount() > run.pointCount()) {
 			throw missingPoints(run);
 		}
@@ -53,15 +53,16 @@ class RunService {
 		runs.replaceSplits(id, request.splits());
 		runs.finish(id, request.pointCount(), request.durationMs(), request.distanceM(), request.bestKmMs(),
 				request.hasGap());
-		return get(id);
+		return get(id, userId);
 	}
 
-	Run get(UUID id) {
-		return runs.find(id).orElseThrow(RunService::notFound);
+	/** The run of another user counts as not found. */
+	Run get(UUID id, UUID userId) {
+		return runs.find(id, userId).orElseThrow(RunService::notFound);
 	}
 
-	private Run lock(UUID id) {
-		return runs.findAndLock(id).orElseThrow(RunService::notFound);
+	private Run lock(UUID id, UUID userId) {
+		return runs.findAndLock(id, userId).orElseThrow(RunService::notFound);
 	}
 
 	static ResponseStatusException notFound() {

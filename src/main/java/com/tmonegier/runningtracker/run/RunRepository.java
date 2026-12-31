@@ -27,35 +27,44 @@ class RunRepository {
 	}
 
 	/** Returns false, and changes nothing, if a run with this id exists. */
-	boolean insert(UUID id, Instant startedAt) {
-		return db.sql("INSERT INTO run (id, started_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING")
-			.params(id, OffsetDateTime.ofInstant(startedAt, ZoneOffset.UTC))
+	boolean insert(UUID id, UUID userId, Instant startedAt) {
+		return db.sql("INSERT INTO run (id, user_id, started_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING")
+			.params(id, userId, OffsetDateTime.ofInstant(startedAt, ZoneOffset.UTC))
 			.update() == 1;
 	}
 
-	Optional<Run> find(UUID id) {
-		return db.sql("SELECT * FROM run WHERE id = ?").param(id).query(RunRepository::toRun).optional();
+	/** Gives a run without an owner to this user. */
+	void claim(UUID id, UUID userId) {
+		db.sql("UPDATE run SET user_id = ? WHERE id = ? AND user_id IS NULL").params(userId, id).update();
+	}
+
+	Optional<Run> find(UUID id, UUID userId) {
+		return db.sql("SELECT * FROM run WHERE id = ? AND user_id = ?").params(id, userId).query(RunRepository::toRun).optional();
 	}
 
 	/** Makes other writers of this run wait until the end of the transaction. */
-	Optional<Run> findAndLock(UUID id) {
-		return db.sql("SELECT * FROM run WHERE id = ? FOR UPDATE").param(id).query(RunRepository::toRun).optional();
+	Optional<Run> findAndLock(UUID id, UUID userId) {
+		return db.sql("SELECT * FROM run WHERE id = ? AND user_id = ? FOR UPDATE")
+			.params(id, userId)
+			.query(RunRepository::toRun)
+			.optional();
 	}
 
 	/** Newest first. */
-	List<Run> findPage(int limit, int offset) {
-		return db.sql("SELECT * FROM run ORDER BY started_at DESC, id LIMIT ? OFFSET ?")
-			.params(limit, offset)
+	List<Run> findPage(UUID userId, int limit, int offset) {
+		return db.sql("SELECT * FROM run WHERE user_id = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?")
+			.params(userId, limit, offset)
 			.query(RunRepository::toRun)
 			.list();
 	}
 
-	long count() {
-		return db.sql("SELECT count(*) FROM run").query(Long.class).single();
+	long count(UUID userId) {
+		return db.sql("SELECT count(*) FROM run WHERE user_id = ?").param(userId).query(Long.class).single();
 	}
 
-	boolean delete(UUID id) {
-		return db.sql("DELETE FROM run WHERE id = ?").param(id).update() == 1;
+	/** Also deletes a run without an owner: see {@link #claim}. */
+	boolean delete(UUID id, UUID userId) {
+		return db.sql("DELETE FROM run WHERE id = ? AND (user_id = ? OR user_id IS NULL)").params(id, userId).update() == 1;
 	}
 
 	void updateProgress(UUID id, int pointCount, long durationMs, double distanceM) {

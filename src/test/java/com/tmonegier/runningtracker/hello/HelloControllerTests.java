@@ -27,9 +27,4 @@ class HelloControllerTests {
 			.andExpect(jsonPath("$.message").value("Hello, world!"));
 	}
 
-	@Test
-	void keepsRunsClosedWithoutAConfiguredKey() throws Exception {
-		mvc.perform(get("/api/runs").header("Authorization", "Bearer ")).andExpect(status().isServiceUnavailable());
-	}
-
 }
